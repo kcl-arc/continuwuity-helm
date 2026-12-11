@@ -1,0 +1,23 @@
+apiVersion: v2
+name: continuwuity
+description: >-
+  Continuwuity is a community-driven Matrix homeserver in Rust (a continuwuation
+  of Conduwuit). This chart deploys it as a single-replica StatefulSet with a
+  PVC, structured TOML configuration, support for both the Kubernetes Gateway
+  API (HTTPRoute, incl. .well-known delegation) and classic Ingress, and
+  optional bundled coturn (TURN/STUN) and LiveKit + lk-jwt-service (MatrixRTC
+  calls) with automatic Continuwuity wiring.
+type: application
+version: 0.4.0
+appVersion: "v26.11.1"
+home: https://continuwuity.org
+sources:
+  - https://forgejo.ellis.link/continuwuation/continuwuity
+  - https://continuwuity.org
+keywords:
+  - matrix
+  - homeserver
+  - federation
+  - chat
+  - continuwuity
+  - conduwuit

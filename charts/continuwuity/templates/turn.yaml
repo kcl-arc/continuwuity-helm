@@ -1,0 +1,162 @@
+{{/* coturn TURN/STUN server, optional. When enabled, config.turn_uris and
+     config.turn_secret are injected into the Continuwuity config (unless the
+     user set those keys). The image's entrypoint auto-loads
+     /etc/coturn/turnserver.conf, logs to stdout and auto-detects the public
+     external IP; set turn.externalIP when that guess is wrong. */}}
+{{- if .Values.turn.enabled }}
+{{- $fullName := include "continuwuity.fullname" . }}
+{{- $turn := .Values.turn }}
+{{- $turnSelector := dict "app.kubernetes.io/name" (include "continuwuity.name" .) "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "turn" }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $fullName }}-turn-config
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  turnserver.conf: |
+{{ include "continuwuity.coturnConf" . | trim | indent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-turn
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: turn
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- $turnSelector | toYaml | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $turnSelector | toYaml | nindent 8 }}
+    spec:
+      {{- if $turn.hostNetwork }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      automountServiceAccountToken: false
+      {{- with $turn.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $turn.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: coturn
+          image: {{ include "continuwuity.imageRef" $turn.image }}
+          {{- if not (empty $turn.authSecretRef.name) }}
+          env:
+            - name: TURN_STATIC_AUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $turn.authSecretRef.name | quote }}
+                  key: {{ $turn.authSecretRef.key | quote }}
+          args:
+            - --log-file=stdout
+            - --static-auth-secret=$(TURN_STATIC_AUTH_SECRET)
+            {{- if empty $turn.externalIP }}
+            - --external-ip=$(detect-external-ip)
+            {{- end }}
+          {{- end }}
+          ports:
+            - name: turn
+              containerPort: {{ int $turn.listenPort }}
+              protocol: UDP
+            - name: turn-tcp
+              containerPort: {{ int $turn.listenPort }}
+              protocol: TCP
+            {{- if $turn.tls.enabled }}
+            - name: turns
+              containerPort: {{ int $turn.tls.port }}
+              protocol: TCP
+            {{- end }}
+          readinessProbe:
+            tcpSocket:
+              port: turn-tcp
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: turn-tcp
+            periodSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - name: config
+              mountPath: /etc/coturn
+              readOnly: true
+            {{- if $turn.tls.enabled }}
+            - name: tls
+              mountPath: /tls
+              readOnly: true
+            {{- end }}
+          {{- with $turn.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ $fullName }}-turn-config
+        {{- if $turn.tls.enabled }}
+        - name: tls
+          secret:
+            secretName: {{ $turn.tls.certSecret }}
+        {{- end }}
+{{- if not $turn.hostNetwork }}
+{{/* The relay UDP range cannot be reliably published via a Service; use
+     service.extraPorts or your LB's port-range support. */}}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-turn
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: turn
+  {{- with $turn.service.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  type: {{ $turn.service.type }}
+  {{- with $turn.service.loadBalancerIP }}
+  loadBalancerIP: {{ . | quote }}
+  {{- end }}
+  ports:
+    - name: turn-tcp
+      port: {{ int $turn.listenPort }}
+      targetPort: turn-tcp
+      protocol: TCP
+    - name: turn
+      port: {{ int $turn.listenPort }}
+      targetPort: turn
+      protocol: UDP
+    {{- if $turn.tls.enabled }}
+    - name: turns
+      port: {{ int $turn.tls.port }}
+      targetPort: turns
+      protocol: TCP
+    {{- end }}
+    {{- with $turn.service.extraPorts }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- if $turn.service.exposeRelayPorts }}
+    {{- range $p := untilStep (int $turn.relayPortMin) (int (add1 (int $turn.relayPortMax))) 1 }}
+    - name: relay-{{ $p }}
+      port: {{ $p }}
+      targetPort: {{ $p }}
+      protocol: UDP
+    {{- end }}
+    {{- end }}
+  selector:
+    {{- $turnSelector | toYaml | nindent 4 }}
+{{- end }}
+{{- end }}

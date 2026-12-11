@@ -1,0 +1,43 @@
+# Deploy Continuwuity behind a classic Ingress (nginx-ingress example) with
+# TLS, tuned timeouts, and a registration token from your own Secret.
+#
+#   helm install matrix ../charts/continuwuity -n matrix --create-namespace -f examples/ingress.yaml
+config:
+  server_name: example.com
+  well_known:
+    client: https://matrix.example.com
+    server: matrix.example.com:443
+
+# Prefer env+SecretKeyRef for anything sensitive instead of inline config:
+extraEnv:
+  - name: CONTINUWUITY_REGISTRATION_TOKEN
+    valueFrom:
+      secretKeyRef:
+        name: continuwuity-registration
+        key: token
+
+# client_max_body_size follows max_request_size; long-poll sync needs timeouts.
+ingress:
+  enabled: true
+  className: nginx
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "100"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "100"
+    nginx.ingress.kubernetes.io/proxy-body-size: 100m
+  hosts:
+    - host: matrix.example.com
+      paths:
+        - path: /_matrix
+        - path: /_synapse
+        - path: /.well-known/matrix
+  tls:
+    - hosts:
+        - matrix.example.com
+      secretName: matrix-example-com-tls
+
+monitoring:
+  enabled: true
+  podMonitor:
+    enabled: true
+    labels:
+      release: kube-prometheus-stack

@@ -1,0 +1,65 @@
+# Continuwuity with Gateway API routing, bundled TURN (coturn) and
+# MatrixRTC calls (livekit + lk-jwt-service), for the server name example.com.
+#
+#   helm install matrix ../charts/continuwuity -n matrix --create-namespace -f examples/calls.yaml
+#
+# Before deploying, generate the two shared secrets:
+#   TURN:  pwgen -s 64 1                        -> turn.authSecret
+#   LK:    docker run --rm livekit/livekit-server generate-keys
+#                                             -> livekit.key / livekit.secret
+
+config:
+  server_name: example.com
+  well_known:
+    client: https://matrix.example.com
+    server: matrix.example.com:443
+
+gateway:
+  enabled: true
+  hostnames:
+    - matrix.example.com
+  parentRef:
+    name: envoy-external
+    # namespace: network
+  requestTimeout: 240s
+  wellKnown:
+    enabled: true
+    hostnames:
+      - example.com
+
+# TURN: coturn relays legacy 1:1 calls and fallback media for MatrixRTC.
+# DNS: coturn.example.com -> the node running the pod. The node firewall must
+# allow 3478/udp+tcp and 50201-65535/udp; add 5349/tcp when enabling TLS.
+turn:
+  enabled: true
+  hostname: coturn.example.com
+  authSecret: "REPLACE_ME_pwgen_-s_64_1"
+  relayPortMin: 50201          # upstream: keep clear of livekit's 50100-50200
+  # TLS lets clients behind restrictive networks use turns:...:
+  # tls:
+  #   enabled: true
+  #   certSecret: coturn-example-com-tls
+  # Pin to a public edge node if your cluster has one:
+  # nodeSelector:
+  #   node.kubernetes.io/role: edge
+
+# MatrixRTC calls: livekit-server plus element-hq/lk-jwt-service.
+# DNS: livekit.example.com -> your Gateway; the chart adds the HTTPRoute
+# (/sfu/get*, /get_token*, /healthz* -> jwt, everything else -> livekit ws).
+livekit:
+  enabled: true
+  publicURL: https://livekit.example.com
+  key: "REPLACE_ME_GENERATE_KEYS"
+  secret: "REPLACE_ME_GENERATE_KEYS"
+  # Homeservers allowed to call default to [config.server_name]; override:
+  # jwt:
+  #   fullAccessHomeservers: [example.com]
+
+# Continuwuity sizing hint (per-component sizes: turn.resources and
+# livekit.resources in values.yaml):
+resources:
+  requests:
+    cpu: "1"
+    memory: 512Mi
+  limits:
+    memory: 2Gi

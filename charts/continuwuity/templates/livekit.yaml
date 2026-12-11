@@ -1,0 +1,230 @@
+{{/* LiveKit SFU + element-hq/lk-jwt-service, optional. When enabled,
+     config.matrix_rtc.foci is injected pointing at livekit.publicURL.
+     The jwt service mints LiveKit tokens for Matrix users; the Gateway API
+     HTTPRoute (when the gateway is enabled) sends /sfu/get*, /get_token* and
+     /healthz* to it and everything else to livekit. */}}
+{{- if .Values.livekit.enabled }}
+{{- $fullName := include "continuwuity.fullname" . }}
+{{- $lk := .Values.livekit }}
+{{- $jwt := .Values.livekit.jwt }}
+{{- $lkSelector := dict "app.kubernetes.io/name" (include "continuwuity.name" .) "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "livekit" }}
+{{- $jwtSelector := dict "app.kubernetes.io/name" (include "continuwuity.name" .) "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "livekit-jwt" }}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $fullName }}-livekit-config
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  livekit.yaml: |
+{{ include "continuwuity.livekitConfig" . | trim | indent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-livekit
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit
+  {{- if and (not $lk.hostNetwork) $lk.service.annotations }}
+  annotations:
+    {{- toYaml $lk.service.annotations | nindent 4 }}
+  {{- end }}
+spec:
+  {{- if $lk.hostNetwork }}
+  type: ClusterIP
+  {{- else }}
+  type: {{ $lk.service.type }}
+  {{- with $lk.service.loadBalancerIP }}
+  loadBalancerIP: {{ . | quote }}
+  {{- end }}
+  {{- end }}
+  ports:
+    - name: http
+      port: 7880
+      targetPort: http
+      protocol: TCP
+      appProtocol: http
+    {{- if not $lk.hostNetwork }}
+    - name: rtc-tcp
+      port: {{ int $lk.rtc.tcpPort }}
+      targetPort: rtc-tcp
+      protocol: TCP
+    {{- if $lk.service.exposeRtcPorts }}
+    {{- range $p := untilStep (int $lk.rtc.udpPortStart) (int (add1 (int $lk.rtc.udpPortEnd))) 1 }}
+    - name: rtc-{{ $p }}
+      port: {{ $p }}
+      targetPort: {{ $p }}
+      protocol: UDP
+    {{- end }}
+    {{- end }}
+    {{- with $lk.service.extraPorts }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+    {{- end }}
+  selector:
+    {{- $lkSelector | toYaml | nindent 4 }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ $fullName }}-livekit-jwt
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit-jwt
+spec:
+  type: ClusterIP
+  ports:
+    - name: http
+      port: 8081
+      targetPort: http
+      protocol: TCP
+      appProtocol: http
+  selector:
+    {{- $jwtSelector | toYaml | nindent 4 }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-livekit
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- $lkSelector | toYaml | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $lkSelector | toYaml | nindent 8 }}
+    spec:
+      {{- if $lk.hostNetwork }}
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      {{- end }}
+      automountServiceAccountToken: false
+      {{- with $lk.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $lk.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: livekit
+          image: {{ include "continuwuity.imageRef" $lk.image }}
+          command: ["/livekit-server"]
+          args:
+            - --config
+            - /etc/livekit/livekit.yaml
+            {{- if not (empty $lk.secretRef.name) }}
+            - --keys
+            - {{ printf "%s: $(LIVEKIT_API_SECRET)" $lk.key | quote }}
+            {{- end }}
+          {{- if not (empty $lk.secretRef.name) }}
+          env:
+            - name: LIVEKIT_API_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $lk.secretRef.name | quote }}
+                  key: {{ $lk.secretRef.key | quote }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: 7880
+              protocol: TCP
+            - name: rtc-tcp
+              containerPort: {{ int $lk.rtc.tcpPort }}
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          volumeMounts:
+            - name: config
+              mountPath: /etc/livekit
+              readOnly: true
+          {{- with $lk.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: config
+          secret:
+            secretName: {{ $fullName }}-livekit-config
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ $fullName }}-livekit-jwt
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit-jwt
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- $jwtSelector | toYaml | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- $jwtSelector | toYaml | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: lk-jwt-service
+          image: {{ include "continuwuity.imageRef" $jwt.image }}
+          env:
+            - name: LIVEKIT_JWT_BIND
+              value: {{ $jwt.bind | quote }}
+            - name: LIVEKIT_URL
+              value: {{ printf "wss://%s" (include "continuwuity.livekitHostname" .) | quote }}
+            - name: LIVEKIT_KEY
+              value: {{ $lk.key | quote }}
+            {{- if not (empty $lk.secretRef.name) }}
+            - name: LIVEKIT_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $lk.secretRef.name | quote }}
+                  key: {{ $lk.secretRef.key | quote }}
+            {{- else }}
+            - name: LIVEKIT_SECRET
+              value: {{ $lk.secret | quote }}
+            {{- end }}
+            - name: LIVEKIT_FULL_ACCESS_HOMESERVERS
+              value: {{ include "continuwuity.livekitHomeservers" . | quote }}
+            {{- with $jwt.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ trimPrefix ":" $jwt.bind | int }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 3
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+            periodSeconds: 10
+            failureThreshold: 6
+          {{- with $lk.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+{{- end }}

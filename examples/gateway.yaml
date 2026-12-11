@@ -1,0 +1,42 @@
+# Deploy Continuwuity for the server name example.com, fronted by an existing
+# Gateway API gateway, with .well-known delegation from the base domain so
+# federation resolves over :443.
+#
+#   helm install matrix ../charts/continuwuity -n matrix --create-namespace -f examples/gateway.yaml
+config:
+  server_name: example.com
+  database_path: /data/db
+  max_request_size: 100000000
+  allow_federation: true
+  trusted_servers: ["matrix.org"]
+  allow_registration: false
+  new_user_displayname_suffix: ""
+  log: info
+  well_known:
+    client: https://matrix.example.com
+    server: matrix.example.com:443
+
+resources:
+  requests:
+    cpu: "1"
+    memory: 512Mi
+  limits:
+    memory: 2Gi
+
+persistence:
+  size: 20Gi
+
+gateway:
+  enabled: true
+  hostnames:
+    - matrix.example.com
+  parentRef:
+    name: envoy-external        # your existing Gateway
+    # namespace: network       # if it lives elsewhere
+    # sectionName: https       # a specific listener
+  requestTimeout: 240s          # Matrix /sync long-polls; don't let the
+                                # gateway implementation cut it at 15s defaults
+  wellKnown:
+    enabled: true
+    hostnames:
+      - example.com

@@ -1,0 +1,65 @@
+{{- $fullname := include "continuwuity.fullname" . }}
+Continuwuity {{ .Chart.AppVersion }} deployed as release "{{ .Release.Name }}" in namespace "{{ .Release.Namespace }}".
+
+1. Watch it start (RocksDB can take a while on first boot):
+     kubectl -n {{ .Release.Namespace }} rollout status statefulset/{{ $fullname }}
+     kubectl -n {{ .Release.Namespace }} logs -f statefulset/{{ $fullname }}
+
+2. First user: Continuwuity prints a one-time registration token in its logs
+   when token registration is enabled. Register with any Matrix client.
+     kubectl -n {{ .Release.Namespace }} logs statefulset/{{ $fullname }} | grep -i token
+   You will be automatically invited to the admin room for management.
+{{- if eq (include "continuwuity.mountsConfig" .) "true" }}
+
+3. Configuration is rendered by the chart into the Secret
+   "{{ $fullname }}-config" (key continuwuity.toml), mounted at
+   /etc/continuwuity/continuwuity.toml via CONTINUWUITY_CONFIG. Values
+   changes restart the pod automatically (checksum/config annotation).
+{{- end }}
+{{- if .Values.gateway.enabled }}
+
+Gateway API routes attached to Gateway "{{ .Values.gateway.parentRef.name }}"{{ with .Values.gateway.parentRef.namespace }} (namespace {{ . }}){{ end }}:
+{{- range .Values.gateway.hostnames }}
+    https://{{ . }}  — client API, federation and well-known
+{{- end }}
+{{- range .Values.gateway.wellKnown.hostnames }}
+    https://{{ . }}/.well-known/matrix/  — well-known delegation
+{{- end }}
+{{- end }}
+{{- if .Values.ingress.enabled }}
+Ingress created for:
+{{- range .Values.ingress.hosts }}
+    {{ .host }}
+{{- end }}
+{{- end }}
+
+Once DNS and TLS are live, verify federation discovery:
+    curl -s https://<server_name>/.well-known/matrix/client
+    curl -s https://<server_name>/.well-known/matrix/server
+
+{{- if .Values.turn.enabled }}
+
+TURN (coturn) deployed as {{ $fullname }}-turn ({{ if .Values.turn.hostNetwork }}hostNetwork — the pod binds the ports directly on its node{{ else }}Service {{ $fullname }}-turn{{ end }}).
+Open on the node/firewall and point {{ .Values.turn.hostname }} DNS at it:
+    3478/udp  3478/tcp{{ if .Values.turn.tls.enabled }}  {{ .Values.turn.tls.port }}/tcp (turns){{ end }}  and relay ports {{ .Values.turn.relayPortMin }}-{{ .Values.turn.relayPortMax }}/udp
+Continuwuity is wired with config.turn_uris + config.turn_secret automatically.
+Verify with Trickle ICE using credentials from:
+    curl -H "Authorization: Bearer <token>" https://<matrix-host>/_matrix/client/r0/voip/turnServer
+{{- end }}
+{{- if .Values.livekit.enabled }}
+
+MatrixRTC/LiveKit deployed:
+    livekit:       {{ $fullname }}-livekit  (websocket {{ if .Values.livekit.hostNetwork }}on the node via hostNetwork — firewall port 7880 so clients only enter via the reverse proxy{{ else }}ClusterIP service {{ $fullname }}-livekit{{ end }})
+    jwt-service:   {{ $fullname }}-livekit-jwt
+    public URL:    {{ .Values.livekit.publicURL }}
+Open on the node: {{ if .Values.livekit.hostNetwork }}7881/tcp (rtc fallback) and {{ .Values.livekit.rtc.udpPortStart }}-{{ .Values.livekit.rtc.udpPortEnd }}/udp (media).{{ end }}
+Continuwuity's config.matrix_rtc.foci points clients at the public URL.
+Test with a client token:
+    curl -H "Authorization: Bearer <token>" https://<matrix-host>/_matrix/client/unstable/org.matrix.msc4143/rtc/transports
+{{- end }}
+
+Matrix server name for this deployment: {{ with (get (get .Values "config" | default dict) "server_name") }}{{ . }}{{ else }}config.server_name (NOT SET){{ end }}
+{{- if ne (int .Values.replicas) 1 }}
+
+WARNING: replicas is {{ .Values.replicas }}. Continuwuity cannot scale horizontally; the database will corrupt.
+{{- end }}

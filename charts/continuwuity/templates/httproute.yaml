@@ -1,0 +1,99 @@
+{{/* Rendered only when gateway.enabled is true. Requires the Gateway API CRDs
+     (gateway.networking.k8s.io/v1 Gateway + HTTPRoute) to be installed; this
+     chart attaches to an existing Gateway, it does not create one. */}}
+{{- if .Values.gateway.enabled }}
+{{- $fullName := include "continuwuity.fullname" . }}
+{{- $svcPort := .Values.service.port }}
+{{- $parentRef := .Values.gateway.parentRef }}
+
+{{- /* Main matrix hostname route (client API, federation, .well-known). */}}
+{{- if not (empty .Values.gateway.hostnames) }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullName }}
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+    {{- with .Values.gateway.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with .Values.gateway.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+{{ include "continuwuity.gatewayParentRef" $parentRef | nindent 4 }}
+  hostnames:
+{{ toYaml .Values.gateway.hostnames | nindent 4 }}
+  rules:
+{{- range .Values.gateway.routes }}
+{{ include "continuwuity.gatewayRule" (dict "ctx" $ "svcPort" $svcPort "paths" (default (list) .paths) "requestTimeout" (default "" $.Values.gateway.requestTimeout) "filters" (default (list) .filters) "timeouts" (default (dict) .timeouts)) | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{- /* Base-domain well-known delegation route. */}}
+{{- $wk := .Values.gateway.wellKnown }}
+{{- if and $wk.enabled (not (empty $wk.hostnames)) }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullName }}-wellknown
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+    {{- with $wk.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+  {{- with $wk.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+{{ include "continuwuity.gatewayParentRef" $parentRef | nindent 4 }}
+  hostnames:
+{{ toYaml $wk.hostnames | nindent 4 }}
+  rules:
+{{- range $p := $wk.paths }}
+{{ include "continuwuity.gatewayRule" (dict "ctx" $ "svcPort" $svcPort "paths" (list $p) "requestTimeout" (default "" $.Values.gateway.requestTimeout) "filters" (list) "timeouts" (dict)) | nindent 2 }}
+{{- end }}
+{{- end }}
+
+{{- /* LiveKit route, per upstream's reverse-proxy recipes: the jwt service
+       handles /sfu/get*, /get_token* and /healthz*, everything else (the
+       websocket) goes to livekit. No request timeout on the catch-all rule:
+       cutting a websocket call mid-stream would end it. */}}
+{{- if and .Values.gateway.enabled .Values.livekit.enabled .Values.livekit.gateway.enabled }}
+{{- $lkHost := include "continuwuity.livekitHostname" . }}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  name: {{ $fullName }}-livekit
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: livekit
+  {{- with .Values.livekit.gateway.annotations }}
+  annotations:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+spec:
+  parentRefs:
+{{ include "continuwuity.gatewayParentRef" $parentRef | nindent 4 }}
+  hostnames:
+{{ toYaml (list $lkHost) | nindent 4 }}
+  rules:
+{{ include "continuwuity.gatewayRule" (dict "ctx" $ "svcPort" 8081 "backendName" (print $fullName "-livekit-jwt") "paths" (list "/sfu/get" "/get_token" "/healthz") "requestTimeout" (default "" .Values.livekit.gateway.requestTimeout) "filters" (list) "timeouts" dict) | nindent 2 }}
+{{ include "continuwuity.gatewayRule" (dict "ctx" $ "svcPort" 7880 "backendName" (print $fullName "-livekit") "paths" (list) "requestTimeout" "" "filters" (list) "timeouts" dict) | nindent 2 }}
+{{- end }}
+
+{{- /* Fully user-supplied HTTPRoute manifests, rendered verbatim. */}}
+{{- range .Values.gateway.additionalRoutes }}
+---
+{{ toYaml . }}
+{{- end }}
+{{- end }}

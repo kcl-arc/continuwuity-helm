@@ -1,0 +1,471 @@
+# Default values for the continuwuity chart.
+#
+# ── How configuration works ─────────────────────────────────────────────
+# `config` below is rendered into a TOML file (/etc/continuwuity/continuwuity.toml)
+# stored in a Secret and injected via CONTINUWUITY_CONFIG. Keys directly under
+# `config` land in the [global] TOML table; nested maps become nested TOML
+# sections, so the 274 options documented in config-example.toml (in the repo
+# root, or https://continuwuity.org/configuration.html) are all available, e.g.
+#
+#   config:
+#     server_name: example.com
+#     well_known:
+#       client: https://matrix.example.com
+#     oauth:
+#       oidc:
+#         discovery_url: https://sso.example.com
+#
+# nulled/false-empty keys are skipped, so `registration_token: null` emits nothing.
+# Alternatively define the raw CONTINUWUITY_* environment variables in
+# `extraEnv`; per upstream, environment variables take priority over the file.
+# To bring your own Secret with a complete continuwuity.toml, use
+# `existingConfigSecret` instead of `config`.
+#
+# NOTE: server_name CANNOT be changed later without wiping the database.
+
+image:
+  repository: forgejo.ellis.link/continuwuation/continuwuity
+  # Mirrors: ghcr.io/continuwuity/continuwuity, docker.io/jadedblueeyes/continuwuity,
+  # registry.gitlab.com/continuwuity/continuwuity
+  # Docker guide lists these tags: latest, main, latest-maxperf, main-maxperf
+  tag: ""                # defaults to the chart appVersion (v26.11.1)
+  digest: ""             # optional image digest; when set it overrides tag, e.g. sha256:85e6ebbd...  ("use a sha hash <3")
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# Continuwuity is a single-writer RocksDB application: it CANNOT be scaled
+# horizontally or distributed. Keep this at 1.
+replicas: 1
+
+# The image has no ENTRYPOINT; the binary is /sbin/conduwuit.
+command:
+  - /sbin/conduwuit
+# e.g. startup admin commands: ["--execute", "users create_user admin"]
+args: []
+
+serviceAccount:
+  create: true
+  name: ""
+  annotations: {}
+  labels: {}
+
+# ── Continuwuity configuration (rendered to continuwuity.toml) ──────────
+config:
+  # REQUIRED: the Matrix server name (the part after the ':' in @user:example.com).
+  # Impossible to change later without wiping the database.
+  server_name: ""
+
+  # Required in practice for this chart: database lives on the data PVC.
+  database_path: /data/db
+
+  # In containers this must listen on all interfaces.
+  address: ["0.0.0.0"]
+
+  # Unprivileged listener port; must match the port exposed below. To bind :80
+  # like the upstream example instead, see `podSecurityContext`/`securityContext`.
+  port: 8080
+
+  # 20 MB matches most reverse proxies' sane upper bound for federation media.
+  max_request_size: 20000000
+
+  allow_federation: true
+  trusted_servers: ["matrix.org"]
+  allow_registration: false
+  new_user_displayname_suffix: ""
+  log: "info"
+
+  # Well-known delegation (recommended: serve federation over :443 via the
+  # gateway/ingress instead of exposing :8448). client takes a URL, server
+  # takes host:port — see config-example.toml [global.well_known].
+  # well_known:
+  #   client: "https://matrix.example.com"
+  #   server: "matrix.example.com:443"
+
+  # Built-in TLS (usually not needed behind a gateway/ingress that terminates
+  # TLS for you) — see config-example.toml [global.tls]. Mount the files via
+  # extraVolumes/extraVolumeMounts.
+  # tls:
+  #   certs: /tls/tls.crt
+  #   key: /tls/tls.key
+
+  # TURN/STUN, antispam, smtp, oauth, matrix_rtc, experiments and every other
+  # table from config-example.toml nest naturally:
+  # turn_uris: ["turn:turn.example.com:3478?transport=udp"]
+  # registration_token: "seekrit"           # consider extraEnv + secretKeyRef instead
+  # rocksdb_parallelism_threads: 2
+
+# Provide a pre-existing Secret containing a complete continuwuity.toml under
+# `key`. When set, `config` above is ignored and no config Secret is rendered.
+existingConfigSecret: ""
+existingConfigSecretKey: continuwuity.toml
+
+# Extra environment variables; CONTINUWUITY_* (and legacy CONDUWUIT_*/CONDUIT_*)
+# override values from the config file. This is the cleanest way to inject
+# secrets without putting them in the rendered config Secret, if you prefer.
+# extraEnv:
+#   - name: CONTINUWUITY_REGISTRATION_TOKEN
+#     valueFrom:
+#       secretKeyRef:
+#         name: continuwuity-registration
+#         key: token
+#   - name: TOKIO_WORKER_THREADS
+#     value: "2"
+extraEnv: []
+
+# extraEnvFrom:
+#   - secretRef:
+#       name: continuwuity-secrets
+extraEnvFrom: []
+
+extraVolumes: []
+extraVolumeMounts: []
+extraContainers: []
+initContainers: []
+
+# ── Storage ────────────────────────────────────────────────────────────
+persistence:
+  enabled: true
+  # Reuse an existing claim instead of creating one via volumeClaimTemplates.
+  existingClaim: ""
+  # Mount a subdirectory of the claim at /data (upstream example mounts
+  # subPath: data so backups/metadata can live alongside on the same volume).
+  subPath: ""
+  size: 8Gi
+  accessModes:
+    - ReadWriteOnce
+  storageClass: ""       # empty = cluster default
+  annotations: {}
+  labels: {}
+
+# ── Networking ─────────────────────────────────────────────────────────
+service:
+  type: ClusterIP
+  port: 8080             # must match config.port; gateway/ingress point here
+  annotations: {}
+  labels: {}
+  # clusterIP: ""
+
+# Kubernetes Gateway API support. Requires the Gateway API CRDs
+# (v1: Gateway, HTTPRoute) and an existing Gateway to attach to, e.g. the
+# envoy-external/Traefik/Caddy gateway your platform team runs.
+gateway:
+  enabled: false
+  # DNSName list served by the parent Gateway, e.g. matrix.example.com.
+  # The matrix hostname receives client API, federation and (unless you use
+  # wellKnown below) .well-known paths.
+  hostnames: []
+  parentRef:
+    name: ""             # REQUIRED when enabled: existing Gateway name
+    namespace: ""        # optional: Gateway's namespace if not this release's
+    sectionName: ""      # optional: specific listener on that Gateway
+    kind: Gateway
+    group: gateway.networking.k8s.io
+  # PathPrefix matches sent to Continuwuity. /_matrix covers client, federation
+  # and media; /_synapse covers its admin API endpoints; /.well-known/matrix is
+  # served by Continuwuity itself.
+  routes:
+    - paths:
+        - /_matrix
+        - /_synapse
+        - /.well-known/matrix
+      # filters: []       # raw HTTPRoute filters passthrough for this rule
+      # timeouts: {}     # raw HTTPRouteRuleTimeouts override (see requestTimeout)
+  # Gateway API Duration, e.g. "240s" — applied as timeouts.request on each
+  # rule above. Matrix /sync long-polls; leave unset only if you know your
+  # implementation's default request timeout is long enough (nginx-style 15/60s
+  # defaults will break long syncs and federation pushes).
+  requestTimeout: ""
+  annotations: {}
+  labels: {}
+
+  # Delegation for the "base" domain: routes /.well-known/matrix/* on e.g.
+  # example.com to Continuwuity so that example.com stays the server_name while
+  # the actual API lives on matrix.example.com.
+  wellKnown:
+    enabled: false
+    hostnames: []        # REQUIRED when enabled: e.g. [example.com]
+    paths:
+      - /.well-known/matrix
+    annotations: {}
+    labels: {}
+
+  # Fully user-supplied HTTPRoute manifests rendered as-is, e.g. to route
+  # federation :8448 through a second listener, or special-case a path through
+  # response filters. Each entry is a complete HTTPRoute document.
+  additionalRoutes: []
+
+# Classic Ingress support (alternative to the gateway; enable one or both,
+# e.g. for a mid-migration cutover).
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+    # nginx.ingress.kubernetes.io/proxy-read-timeout: "100"
+    # nginx.ingress.kubernetes.io/proxy-send-timeout: "100"
+  hosts:
+    - host: matrix.example.com
+      paths:
+        - path: /_matrix
+          pathType: Prefix
+        - path: /_synapse
+          pathType: Prefix
+        - path: /.well-known/matrix
+          pathType: Prefix
+  tls: []
+    # - hosts:
+    #     - matrix.example.com
+    #   secretName: matrix.example.com-tls
+
+# ── TURN/STUN (coturn) ─────────────────────────────────────────────────
+# Deploys coturn next to Continuwuity and wires config.turn_uris plus
+# config.turn_secret for you (unless you set those keys in `config:` —
+# a present key always wins over the chart's injection).
+# Clients use TURN for legacy 1:1 calls and as a media fallback for
+# MatrixRTC/LiveKit calls. See https://continuwuity.org/calls/turn
+turn:
+  enabled: false
+  # REQUIRED: public hostname (DNS) of the TURN server — used in turn_uris.
+  hostname: ""
+  # REQUIRED: long shared secret (`pwgen -s 64 1`); becomes coturn's
+  # static-auth-secret AND Continuwuity's config.turn_secret.
+  authSecret: ""
+  # OR keep it out of values entirely and reference an existing Secret
+  # (created however you manage Secrets):
+  #   authSecretRef:
+  #     name: continuwuity-keys       # the existing Secret
+  #     key: auth-secret               # key holding the raw secret
+  # The value then never appears in values files or rendered manifests:
+  # coturn gets it as a CLI argument (k8s $(VAR) expansion) and Continuwuity
+  # via the CONTINUWUITY_TURN_SECRET env var, which overrides the config
+  # file per upstream precedence. Keep it alphanumeric (pwgen -s style):
+  # the coturn image entrypoint shell-evaluates its arguments.
+  authSecretRef:
+    name: ""
+    key: "auth-secret"
+  realm: ""               # defaults to hostname
+  # Set when coturn's auto-detection gets the public address wrong (NAT etc):
+  externalIP: ""
+  listeningIP: ""
+  hostNetwork: true      # coturn's docs recommend host networking; the pod
+                         # binds 3478/5349 + the relay range on the node.
+  listenPort: 3478
+  tls:
+    enabled: false
+    port: 5349
+    # REQUIRED when tls.enabled: existing Secret with keys tls.crt/tls.key.
+    certSecret: ""
+  # Media relay UDP range. When livekit is ALSO enabled these must not
+  # overlap livekit's rtc UDP range — the render fails with guidance if
+  # they do (upstream suggests relayPortMin: 50201 alongside LiveKit).
+  relayPortMin: 49152
+  relayPortMax: 65535
+  # Only used when hostNetwork is false. A Service cannot express a port
+  # RANGE, so exposeRelayPorts: true renders one Service port per relay port
+  # (cap 300 — keep the range narrow, e.g. 50201-50300, when LoadBalancer-
+  # exposing). loadBalancerIP pins a MetalLB/other-provider address, which
+  # you usually also feed back as turn.externalIP.
+  service:
+    type: LoadBalancer
+    annotations: {}
+    extraPorts: []
+    loadBalancerIP: ""
+    exposeRelayPorts: false
+  image:
+    repository: docker.io/coturn/coturn
+    tag: "4.19.2-r0"
+    digest: ""
+  # Raw lines appended to turnserver.conf (denied-peer-ip=..., verbose etc)
+  extraConfig: ""
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+
+# ── MatrixRTC / LiveKit ────────────────────────────────────────────────
+# Deploys livekit-server plus element-hq/lk-jwt-service (the Matrix
+# brokering service clients get their LiveKit JWTs from) and injects
+# config.matrix_rtc.foci pointing at publicURL. See
+# https://continuwuity.org/calls/livekit
+livekit:
+  enabled: false
+  # REQUIRED: the client-facing https:// URL of LiveKit as your gateway
+  # exposes it, e.g. https://livekit.example.com — its hostname doubles as
+  # the Gateway API route hostname (see livekit.gateway below).
+  publicURL: ""
+  # REQUIRED: LiveKit key/secret pair the jwt service authenticates with —
+  # generate with `docker run --rm livekit/livekit-server generate-keys`.
+  # The key name is a public identifier, not a secret.
+  key: ""
+  secret: ""
+  # OR keep the secret out of values and reference an existing Secret
+  # (created however you manage Secrets):
+  #   secretRef:
+  #     name: continuwuity-keys       # the existing Secret
+  #     key: api-secret               # key holding the RAW api secret
+  # One field feeds livekit (via --keys "<key>: $(VAR)") and lk-jwt-service
+  # (LIVEKIT_SECRET secretKeyRef). Mutually exclusive with configOverride.
+  secretRef:
+    name: ""
+    key: "api-secret"
+  image:
+    repository: docker.io/livekit/livekit-server
+    tag: "v1.14.0"
+    digest: ""
+  hostNetwork: true      # binds 7880/7881 + the rtc UDP range on the node.
+                         # Block 7880 at the firewall: websockets must go
+                         # through your authenticated reverse proxy.
+  rtc:
+    tcpPort: 7881
+    udpPortStart: 50100
+    udpPortEnd: 50200
+    useExternalIP: true
+    externalIPs: []      # rtc.external_ip override for LB/DST-NAT setups
+    enableLoopbackCandidate: false
+  room:
+    autoCreate: false    # upstream: "do not create rooms by default"
+  redis: {}             # distributed mode (optional), rendered verbatim
+  configOverride: ""     # complete livekit.yaml replacement (advanced)
+  jwt:
+    image:
+      repository: ghcr.io/element-hq/lk-jwt-service
+      tag: "0.11.0"
+      digest: ""
+    bind: ":8081"
+    # Homeservers allowed full access to LiveKit; defaults to
+    # [config.server_name].
+    fullAccessHomeservers: []
+    extraEnv: []         # e.g. other LIVEKIT_* options
+  # Only used when hostNetwork is false: mirror the turn.service block.
+  # exposeRtcPorts renders one Service port per rtc UDP port (cap 300 —
+  # keep udpPortStart/udpPortEnd narrow, e.g. 50100-50200 is 101 ports).
+  # Set rtc.externalIPs to the LB address (see rtc above) and loadBalancerIP
+  # to pin it on providers like MetalLB.
+  service:
+    type: ClusterIP
+    annotations: {}
+    extraPorts: []
+    loadBalancerIP: ""
+    exposeRtcPorts: false
+  gateway:
+    # When the top-level gateway is enabled, create the HTTPRoute wiring for
+    # the publicURL hostname: /sfu/get*, /get_token* and /healthz* go to the
+    # jwt service, everything else to livekit (websocket). Uses the top
+    # gateway.parentRef.
+    enabled: true
+    # GEP-1619 Duration for the jwt-service rule only. The livekit catch-all
+    # rule deliberately gets NO request timeout: cutting websocket call
+    # traffic mid-call would break rooms.
+    requestTimeout: ""
+    annotations: {}
+  resources: {}
+  nodeSelector: {}
+  tolerations: []
+
+# ── Metrics ────────────────────────────────────────────────────────────
+# Sets allow_prometheus_metrics = true in the rendered config unless you set
+# it yourself, and optionally renders a PodMonitor for the
+# monitoring.coreos.com/v1 API (kube-prometheus-stack, VM operator, ...).
+# Protect the endpoint: set a prometheus_metrics_token in the config, or
+# ensure nothing routes /_continuwuity at the edge.
+monitoring:
+  enabled: false
+  podMonitor:
+    enabled: false
+    interval: 30s
+    scrapeTimeout: 10s
+    path: /_continuwuity/metrics
+    port: http
+    # bearerTokenSecret is a plain SecretKeySelector:
+    # bearerTokenSecret:
+    #   name: continuwuity-metrics
+    #   key: token
+    labels: {}            # e.g. release: kube-prometheus-stack — selector match for your Prometheus
+    namespace: ""         # empty = release namespace
+    podTargetLabels: []
+    relabelings: []
+    metricRelabelings: []
+    jobLabel: ""
+
+# ── Pod tuning / scheduling ────────────────────────────────────────────
+# Rendered verbatim from these values; hardened alternatives shown in comments.
+podAnnotations: {}
+podLabels: {}
+annotations: {}           # StatefulSet-level annotations
+
+podSecurityContext: {}
+  # Upstream example binds :80, which needs the whole pod to see it:
+  # sysctls:
+  #   - name: net.ipv4.ip_unprivileged_port_start
+  #     value: "0"
+  # Tighter default posture (works with port 8080; make the PVC group-writable):
+  # runAsNonRoot: true
+  # fsGroup: 1000
+  # seccompProfile:
+  #   type: RuntimeDefault
+
+securityContext: {}
+  # capabilities:
+  #   add: ["NET_BIND_SERVICE"]    # only needed for ports < 1024
+  #   drop: ["ALL"]
+  # allowPrivilegeEscalation: false
+
+# Probes are rendered verbatim; the default speaks plain HTTP to the client
+# versions endpoint (always unauthenticated, available even with federation
+# disabled — unlike the federation version endpoint in the upstream example).
+# If you switch to unix sockets, disable or replace these with tcpSocket.
+readinessProbe:
+  httpGet:
+    path: /_matrix/client/versions
+    port: http
+  periodSeconds: 10
+  failureThreshold: 3
+livenessProbe:
+  httpGet:
+    path: /_matrix/client/versions
+    port: http
+  periodSeconds: 10
+  timeoutSeconds: 5
+  failureThreshold: 6
+# First boot replaying a big federation backfill can be slow:
+# startupProbe:
+#   httpGet:
+#     path: /_matrix/client/versions
+#     port: http
+#   periodSeconds: 5
+#   failureThreshold: 60
+startupProbe: {}
+
+resources: {}
+  # Continuwuity caches aggressively; memory here buys performance.
+  # requests:
+  #   cpu: "2"
+  #   memory: 512Mi
+  # limits:
+  #   cpu: "4"
+  #   memory: 2Gi
+
+terminationGracePeriodSeconds: null
+dnsConfig: {}
+  # Federation DNS tune (upstream docs warn about slow stub resolvers):
+  # options:
+  #   - name: ndots
+  #     value: "1"
+nodeSelector: {}
+tolerations: []
+affinity: {}
+topologySpreadConstraints: []
+priorityClassName: ""
+automountServiceAccountToken: false
+
+# Online RocksDB backups example — a second volume plus config keys:
+# extraVolumes:
+#   - name: backups
+#     persistentVolumeClaim:
+#       claimName: continuwuity-backups
+# extraVolumeMounts:
+#   - name: backups
+#     mountPath: /data/backups
+# config:
+#   database_backup_path: /data/backups

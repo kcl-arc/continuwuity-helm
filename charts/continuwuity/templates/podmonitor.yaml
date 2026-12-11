@@ -1,0 +1,45 @@
+{{- if and .Values.monitoring.enabled .Values.monitoring.podMonitor.enabled }}
+{{- $pm := .Values.monitoring.podMonitor }}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "continuwuity.fullname" . }}
+  {{- with $pm.namespace }}
+  namespace: {{ . }}
+  {{- end }}
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+    {{- with $pm.labels }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- with $pm.jobLabel }}
+  jobLabel: {{ . | quote }}
+  {{- end }}
+  {{- with $pm.podTargetLabels }}
+  podTargetLabels:
+    {{- toYaml . | nindent 4 }}
+  {{- end }}
+  podMetricsEndpoints:
+    - port: {{ $pm.port }}
+      path: {{ $pm.path }}
+      interval: {{ $pm.interval }}
+      scrapeTimeout: {{ $pm.scrapeTimeout }}
+      {{- with $pm.bearerTokenSecret }}
+      bearerTokenSecret:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pm.relabelings }}
+      relabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with $pm.metricRelabelings }}
+      metricRelabelings:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  selector:
+    matchLabels:
+      {{- include "continuwuity.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: server
+{{- end }}
