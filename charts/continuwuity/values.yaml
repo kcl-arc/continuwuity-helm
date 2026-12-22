@@ -98,9 +98,14 @@ config:
   # rocksdb_parallelism_threads: 2
 
 # Provide a pre-existing Secret containing a complete continuwuity.toml under
-# `key`. When set, `config` above is ignored and no config Secret is rendered.
+# `key`. When set, `config` above is ignored and no chart config is
+# rendered. existingConfigSecret is the legacy Secret form; prefer
+# existingConfigMap (config bodies are non-secret).
 existingConfigSecret: ""
 existingConfigSecretKey: continuwuity.toml
+
+existingConfigMap: ""          # preferred: mounts the named ConfigMap
+existingConfigMapKey: continuwuity.toml
 
 # Extra environment variables; CONTINUWUITY_* (and legacy CONDUWUIT_*/CONDUIT_*)
 # override values from the config file. This is the cleanest way to inject
@@ -229,19 +234,18 @@ turn:
   enabled: false
   # REQUIRED: public hostname (DNS) of the TURN server — used in turn_uris.
   hostname: ""
-  # REQUIRED: long shared secret (`pwgen -s 64 1`); becomes coturn's
-  # static-auth-secret AND Continuwuity's config.turn_secret.
-  authSecret: ""
-  # OR keep it out of values entirely and reference an existing Secret
-  # (created however you manage Secrets):
+  # REQUIRED: reference to an existing Secret (created however you manage
+  # Secrets - kubectl, ESO/OpenBao, sealed-secrets, ...):
   #   authSecretRef:
-  #     name: continuwuity-keys       # the existing Secret
+  #     name: <existing-Secret>        # e.g. continuwuity-keys
   #     key: auth-secret               # key holding the raw secret
-  # The value then never appears in values files or rendered manifests:
-  # coturn gets it as a CLI argument (k8s $(VAR) expansion) and Continuwuity
+  # The value never appears in values files or rendered manifests: coturn
+  # receives it as a CLI argument (k8s $(VAR) expansion) and Continuwuity
   # via the CONTINUWUITY_TURN_SECRET env var, which overrides the config
   # file per upstream precedence. Keep it alphanumeric (pwgen -s style):
-  # the coturn image entrypoint shell-evaluates its arguments.
+  # the coturn image entrypoint shell-evaluates its arguments. (The former
+  # inline `authSecret` knob is removed - config objects are ConfigMaps
+  # and secret material only travels by reference.)
   authSecretRef:
     name: ""
     key: "auth-secret"
@@ -298,14 +302,11 @@ livekit:
   # generate with `docker run --rm livekit/livekit-server generate-keys`.
   # The key name is a public identifier, not a secret.
   key: ""
-  secret: ""
-  # OR keep the secret out of values and reference an existing Secret
-  # (created however you manage Secrets):
-  #   secretRef:
-  #     name: continuwuity-keys       # the existing Secret
-  #     key: api-secret               # key holding the RAW api secret
-  # One field feeds livekit (via --keys "<key>: $(VAR)") and lk-jwt-service
-  # (LIVEKIT_SECRET secretKeyRef). Mutually exclusive with configOverride.
+  # REQUIRED: reference to an existing Secret holding the RAW api secret
+  # (one field feeds livekit via --keys "<key>: $(VAR)" and lk-jwt-service
+  # via the LIVEKIT_SECRET secretKeyRef). The former inline `secret` knob
+  # is removed - config objects are ConfigMaps; secret material only
+  # travels by reference. Mutually exclusive with configOverride.
   secretRef:
     name: ""
     key: "api-secret"

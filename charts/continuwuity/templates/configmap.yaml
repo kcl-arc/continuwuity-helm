@@ -1,0 +1,17 @@
+{{- if eq (include "continuwuity.usesConfig" .) "true" }}
+# Config bodies are non-secret by construction (server_name, ports, URIs,
+# flags) - they render as ConfigMaps. Secret material (turn/livekit
+# credentials) only ever travels via env-var secretKeyRef into the
+# workloads; the only Secret this chart expects is `continuwuity-keys`,
+# which ESO (or any Secret manager) provides.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "continuwuity.fullname" . }}-config
+  labels:
+    {{- include "continuwuity.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+data:
+  continuwuity.toml: |
+{{ include "continuwuity.configToml" . | trim | indent 4 }}
+{{- end }}

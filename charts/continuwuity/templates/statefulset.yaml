@@ -158,10 +158,12 @@ spec:
       {{- else if not .Values.persistence.enabled }}
       {{- $vols = append $vols (dict "name" "data" "emptyDir" dict) }}
       {{- end }}
-      {{- if eq (include "continuwuity.usesConfigSecret" .) "true" }}
-      {{- $vols = append $vols (dict "name" "config" "secret" (dict "secretName" (printf "%s-config" (include "continuwuity.fullname" .)))) }}
+      {{- if eq (include "continuwuity.usesConfig" .) "true" }}
+      {{- $vols = append $vols (dict "name" "config" "configMap" (dict "name" (printf "%s-config" (include "continuwuity.fullname" .)))) }}
       {{- else if .Values.existingConfigSecret }}
       {{- $vols = append $vols (dict "name" "config" "secret" (dict "secretName" .Values.existingConfigSecret "items" (list (dict "key" .Values.existingConfigSecretKey "path" "continuwuity.toml")))) }}
+      {{- else if .Values.existingConfigMap }}
+      {{- $vols = append $vols (dict "name" "config" "configMap" (dict "name" .Values.existingConfigMap "items" (list (dict "key" .Values.existingConfigMapKey "path" "continuwuity.toml")))) }}
       {{- end }}
       {{- range $v := .Values.extraVolumes }}
       {{- $vols = append $vols $v }}

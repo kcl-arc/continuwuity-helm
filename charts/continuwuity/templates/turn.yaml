@@ -9,13 +9,12 @@
 {{- $turnSelector := dict "app.kubernetes.io/name" (include "continuwuity.name" .) "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "turn" }}
 ---
 apiVersion: v1
-kind: Secret
+kind: ConfigMap
 metadata:
   name: {{ $fullName }}-turn-config
   labels:
     {{- include "continuwuity.labels" . | nindent 4 }}
-type: Opaque
-stringData:
+data:
   turnserver.conf: |
 {{ include "continuwuity.coturnConf" . | trim | indent 4 }}
 ---
@@ -104,8 +103,8 @@ spec:
           {{- end }}
       volumes:
         - name: config
-          secret:
-            secretName: {{ $fullName }}-turn-config
+          configMap:
+            name: {{ $fullName }}-turn-config
         {{- if $turn.tls.enabled }}
         - name: tls
           secret:

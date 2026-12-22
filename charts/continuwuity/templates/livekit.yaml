@@ -11,13 +11,12 @@
 {{- $jwtSelector := dict "app.kubernetes.io/name" (include "continuwuity.name" .) "app.kubernetes.io/instance" .Release.Name "app.kubernetes.io/component" "livekit-jwt" }}
 ---
 apiVersion: v1
-kind: Secret
+kind: ConfigMap
 metadata:
   name: {{ $fullName }}-livekit-config
   labels:
     {{- include "continuwuity.labels" . | nindent 4 }}
-type: Opaque
-stringData:
+data:
   livekit.yaml: |
 {{ include "continuwuity.livekitConfig" . | trim | indent 4 }}
 ---
@@ -162,8 +161,8 @@ spec:
           {{- end }}
       volumes:
         - name: config
-          secret:
-            secretName: {{ $fullName }}-livekit-config
+          configMap:
+            name: {{ $fullName }}-livekit-config
 ---
 apiVersion: apps/v1
 kind: Deployment

@@ -60,12 +60,14 @@ Image reference. digest wins over tag; tag defaults to the chart appVersion.
 
 {{/*
 True/false string helpers (compare with `eq (include ...) "true"`).
-usesConfigSecret: the chart renders a Secret from values.config (or for the
-metrics merge). mountsConfig: a config file gets mounted at all (chart
-Secret or the user-provided existingConfigSecret).
+usesConfig: the chart renders its <name>-config ConfigMap from
+values.config. Config bodies are non-secret by construction (see the
+ref-only gates below), so they live in ConfigMaps; the user-provided
+existingConfigSecret/existingConfigMap variants mount instead.
+mountsConfig: a config file gets mounted at all.
 */}}
-{{- define "continuwuity.usesConfigSecret" -}}
-{{- if .Values.existingConfigSecret -}}
+{{- define "continuwuity.usesConfig" -}}
+{{- if or .Values.existingConfigSecret .Values.existingConfigMap -}}
 {{- print "false" -}}
 {{- else if or .Values.monitoring.enabled .Values.turn.enabled .Values.livekit.enabled (not (empty (get .Values "config"))) -}}
 {{- print "true" -}}
@@ -75,7 +77,7 @@ Secret or the user-provided existingConfigSecret).
 {{- end -}}
 
 {{- define "continuwuity.mountsConfig" -}}
-{{- if or (eq (include "continuwuity.usesConfigSecret" .) "true") .Values.existingConfigSecret -}}
+{{- if or (eq (include "continuwuity.usesConfig" .) "true") .Values.existingConfigSecret .Values.existingConfigMap -}}
 {{- print "true" -}}
 {{- else -}}
 {{- print "false" -}}
@@ -170,13 +172,11 @@ Included at the top of the StatefulSet so it runs for every full render.
 {{- if empty .Values.turn.hostname -}}
 {{- fail "turn.hostname is required when turn.enabled: the public DNS name of the TURN server (e.g. coturn.example.com), used to build config.turn_uris." -}}
 {{- end -}}
-{{- $hasInlineSecret := not (empty .Values.turn.authSecret) -}}
-{{- $hasExternalRef := not (empty .Values.turn.authSecretRef.name) -}}
-{{- if and $hasInlineSecret $hasExternalRef -}}
-{{- fail "turn: set either turn.authSecret (inline) or turn.authSecretRef.name (an existing Secret) — not both." -}}
+{{- if not (empty .Values.turn.authSecret) -}}
+{{- fail "turn.authSecret (inline) is removed - config objects are non-secret ConfigMaps. Point turn.authSecretRef.name at an existing Secret (e.g. `continuwuity-keys`)." -}}
 {{- end -}}
-{{- if and (not $hasInlineSecret) (not $hasExternalRef) -}}
-{{- fail "turn.authSecret is required when turn.enabled: a long shared secret (upstream suggests `pwgen -s 64 1`), or point turn.authSecretRef.name at an existing Secret." -}}
+{{- if empty .Values.turn.authSecretRef.name -}}
+{{- fail "turn.authSecretRef.name is required when turn.enabled: an existing Secret holding the shared secret (config objects are ConfigMaps; secret material only travels by env/reference)." -}}
 {{- end -}}
 {{- if and .Values.turn.tls.enabled (empty .Values.turn.tls.certSecret) -}}
 {{- fail "turn.tls.certSecret is required when turn.tls.enabled: an existing Secret with keys tls.crt/tls.key for TURN-over-TLS." -}}
@@ -192,15 +192,13 @@ Included at the top of the StatefulSet so it runs for every full render.
 {{- if empty .Values.livekit.key -}}
 {{- fail "livekit.key is required when livekit.enabled — the API key name (a public identifier) from `docker run --rm livekit/livekit-server generate-keys`." -}}
 {{- end -}}
-{{- $hasInlineSecret := not (empty .Values.livekit.secret) -}}
-{{- $hasExternalRef := not (empty .Values.livekit.secretRef.name) -}}
-{{- if and $hasInlineSecret $hasExternalRef -}}
-{{- fail "livekit: set either livekit.secret (inline) or livekit.secretRef.name (an existing Secret) — not both." -}}
+{{- if not (empty .Values.livekit.secret) -}}
+{{- fail "livekit.secret (inline) is removed - config objects are non-secret ConfigMaps. Point livekit.secretRef.name at an existing Secret (e.g. `continuwuity-keys`)." -}}
 {{- end -}}
-{{- if and (not $hasInlineSecret) (not $hasExternalRef) -}}
-{{- fail "livekit.secret is required when livekit.enabled (from `docker run --rm livekit/livekit-server generate-keys`), or point livekit.secretRef at an existing Secret holding the raw api secret." -}}
+{{- if empty .Values.livekit.secretRef.name -}}
+{{- fail "livekit.secretRef.name is required when livekit.enabled: an existing Secret holding the raw api secret (config objects are ConfigMaps; secret material only travels by env/reference)." -}}
 {{- end -}}
-{{- if and (not (empty .Values.livekit.configOverride)) $hasExternalRef -}}
+{{- if and (not (empty .Values.livekit.configOverride)) (not (empty .Values.livekit.secretRef.name)) -}}
 {{- fail "livekit: configOverride replaces the whole livekit.yaml, so livekit.secretRef cannot apply — inline the keys in your override, or drop configOverride and use secretRef." -}}
 {{- end -}}
 {{- if empty (include "continuwuity.livekitHomeservers" .) -}}
@@ -367,11 +365,8 @@ built by string concatenation so whitespace is always explicit.
 {{- end -}}
 {{- $_ := set $cfg "turn_uris" $uris -}}
 {{- end -}}
-{{- if not (hasKey $cfg "turn_secret") -}}
-{{- if and .Values.turn.enabled (empty .Values.turn.authSecretRef.name) -}}
-{{- $_ := set $cfg "turn_secret" .Values.turn.authSecret -}}
-{{- end -}}
-{{- end -}}
+{{- /* turn_secret travels only via the CONTINUWUITY_TURN_SECRET env var
+       from turn.authSecretRef - never in the (ConfigMap) config body. */ -}}
 {{- end -}}
 {{- /* livekit wiring: inject matrix_rtc.foci pointing at publicURL when the
        user hasn't set foci themselves. */ -}}
@@ -412,15 +407,13 @@ nindent'ed by the caller.
 {{- end -}}
 
 {{/*
- coturn turnserver.conf body for the turn config Secret. Deterministic
- string building; the auth secret is only ever stored in the Secret.
+ coturn turnserver.conf body for the turn config ConfigMap. Deterministic
+ string building; the shared secret travels as the --static-auth-secret
+ CLI argument via $(TURN_STATIC_AUTH_SECRET) env expansion - never here.
 */}}
 {{- define "continuwuity.coturnConf" -}}
 {{- $t := .Values.turn -}}
 {{- $out := print "use-auth-secret\n" -}}
-{{- if empty $t.authSecretRef.name -}}
-{{- $out = print $out "static-auth-secret=" $t.authSecret "\n" -}}
-{{- end -}}
 {{- $realm := $t.realm -}}
 {{- if empty $realm -}}{{- $realm = $t.hostname -}}{{- end -}}
 {{- $out = print $out "realm=" $realm "\n" -}}
@@ -465,11 +458,8 @@ nindent'ed by the caller.
 {{- $_ := set $rtc "use_external_ip" false -}}
 {{- end -}}
 {{- $cfg := dict "port" 7880 "bind_addresses" (list "") "rtc" $rtc "room" (dict "auto_create" $lk.room.autoCreate) -}}
-{{- if empty $lk.secretRef.name -}}
-{{- /* Keys go inline when the secret is inline; with secretRef the keys are
-       injected via --keys on the command line instead. */ -}}
-{{- $_ := set $cfg "keys" (dict $lk.key $lk.secret) -}}
-{{- end -}}
+{{- /* Keys are injected via the --keys CLI argument (env expansion from
+       secretRef); never in the (ConfigMap) config body. */ -}}
 {{- if not (empty $lk.redis) -}}
 {{- $_ := set $cfg "redis" $lk.redis -}}
 {{- end -}}
