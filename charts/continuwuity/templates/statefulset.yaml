@@ -176,11 +176,17 @@ spec:
   volumeClaimTemplates:
     - metadata:
         name: data
+        # STABLE labels only: volumeClaimTemplates are IMMUTABLE on
+        # StatefulSet updates (only spec.template etc. may change), so any
+        # version-bearing label (helm.sh/chart, app.kubernetes.io/version)
+        # here wedges every future chart upgrade into
+        # "Forbidden: updates to statefulset spec ... are forbidden".
         labels:
-          {{- include "continuwuity.labels" . | nindent 10 }}
+          app.kubernetes.io/name: {{ include "continuwuity.name" . }}
+          app.kubernetes.io/instance: {{ .Release.Name }}
           {{- with .Values.persistence.labels }}
           {{- toYaml . | nindent 10 }}
-          {{- end }}
+        {{- end }}
         annotations:
           # Keep the database volume if the release is uninstalled.
           helm.sh/resource-policy: keep

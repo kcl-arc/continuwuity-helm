@@ -346,7 +346,27 @@ built by string concatenation so whitespace is always explicit.
  The full continuwuity.toml body for the config Secret. If monitoring.enabled
  and the user has not set allow_prometheus_metrics themselves, it is injected.
 */}}
+{{- define "continuwuity.requireNoOidcClientSecretInConfig" -}}
+{{- /* The config body renders into a world-readable ConfigMap. Config
+       options that carry SECRET material must travel via extraEnv +
+       secretKeyRef (env vars override the file per upstream precedence).
+       Gates the three known secret-bearing [global] options. */ -}}
+{{- $c := .Values.config -}}
+{{- if hasKey $c "registration_token" -}}
+{{- fail "config.registration_token would end up in a ConfigMap - remove it and inject CONTINUWUITY_REGISTRATION_TOKEN via extraEnv + secretKeyRef." -}}
+{{- end -}}
+{{- if hasKey $c "turn_secret" -}}
+{{- fail "config.turn_secret would end up in a ConfigMap - remove it; the turn secret is injected from turn.authSecretRef via CONTINUWUITY_TURN_SECRET." -}}
+{{- end -}}
+{{- if and (hasKey $c "oauth") (kindIs "map" (index $c "oauth")) (hasKey (index $c "oauth") "oidc") (kindIs "map" (index (index $c "oauth") "oidc")) -}}
+{{- if hasKey (index (index $c "oauth") "oidc") "client_secret" -}}
+{{- fail "config.oauth.oidc.client_secret would end up in a ConfigMap - remove it and inject CONTINUWUITY_OAUTH__OIDC_CLIENT_SECRET via extraEnv + secretKeyRef." -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+
 {{- define "continuwuity.configToml" -}}
+{{- include "continuwuity.requireNoOidcClientSecretInConfig" . -}}
 {{- $cfg := get .Values "config" | default dict | deepCopy -}}
 {{- if not (empty $cfg) -}}
 {{- if and .Values.monitoring.enabled (not (hasKey $cfg "allow_prometheus_metrics")) -}}
