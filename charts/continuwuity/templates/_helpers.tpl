@@ -458,7 +458,11 @@ nindent'ed by the caller.
 {{- else -}}
 {{- $rtc := dict "tcp_port" (int $lk.rtc.tcpPort) "port_range_start" (int $lk.rtc.udpPortStart) "port_range_end" (int $lk.rtc.udpPortEnd) "use_external_ip" $lk.rtc.useExternalIP "enable_loopback_candidate" $lk.rtc.enableLoopbackCandidate -}}
 {{- if not (empty $lk.rtc.externalIPs) -}}
-{{- $_ := set $rtc "external_ip" $lk.rtc.externalIPs -}}
+{{- /* livekit-server >= 1.14: external_ip was removed; a pinned VIP is set
+       via node_ip, and use_external_ip must be false for it to take
+       effect (config-sample.yaml precedence). */ -}}
+{{- $_ := set $rtc "node_ip" (index $lk.rtc.externalIPs 0) -}}
+{{- $_ := set $rtc "use_external_ip" false -}}
 {{- end -}}
 {{- $cfg := dict "port" 7880 "bind_addresses" (list "") "rtc" $rtc "room" (dict "auto_create" $lk.room.autoCreate) -}}
 {{- if empty $lk.secretRef.name -}}

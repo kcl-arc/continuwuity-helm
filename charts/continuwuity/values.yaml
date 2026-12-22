@@ -321,7 +321,7 @@ livekit:
     udpPortStart: 50100
     udpPortEnd: 50200
     useExternalIP: true
-    externalIPs: []      # rtc.external_ip override for LB/DST-NAT setups
+    externalIPs: []      # first entry -> rtc.node_ip (use_external_ip forced false)
     enableLoopbackCandidate: false
   room:
     autoCreate: false    # upstream: "do not create rooms by default"
@@ -330,7 +330,7 @@ livekit:
   jwt:
     image:
       repository: ghcr.io/element-hq/lk-jwt-service
-      tag: "0.11.0"
+      tag: "0.10.1"
       digest: ""
     bind: ":8081"
     # Homeservers allowed full access to LiveKit; defaults to

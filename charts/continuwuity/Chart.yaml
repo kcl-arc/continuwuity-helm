@@ -8,7 +8,7 @@ description: >-
   optional bundled coturn (TURN/STUN) and LiveKit + lk-jwt-service (MatrixRTC
   calls) with automatic Continuwuity wiring.
 type: application
-version: 0.4.0
+version: 0.5.0
 appVersion: "v26.11.1"
 home: https://continuwuity.org
 sources:

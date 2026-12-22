@@ -36,6 +36,7 @@ spec:
       labels:
         {{- $turnSelector | toYaml | nindent 8 }}
     spec:
+      enableServiceLinks: false
       {{- if $turn.hostNetwork }}
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
